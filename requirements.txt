@@ -1,0 +1,17 @@
+Flask==3.0.0
+flask-cors==4.0.0
+shapely==2.0.2
+pyproj==3.6.1
+
+# Опциональные зависимости для работы с Shapefile:
+# fiona==1.9.5
+# gdal==3.7.3
+# 
+# Примечание: Установка GDAL на Windows может быть сложной.
+# Для работы с GeoJSON эти пакеты не требуются.
+# 
+# Способы установки GDAL на Windows:
+# 1. Использовать conda: conda install -c conda-forge gdal
+# 2. Использовать предкомпилированные wheel-файлы с https://www.lfd.uci.edu/~gohlke/pythonlibs/#gdal
+# 3. Установить OSGeo4W и затем pip install gdal
+

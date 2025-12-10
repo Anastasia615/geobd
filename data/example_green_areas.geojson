@@ -1,0 +1,60 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[
+          [30.3, 59.93],
+          [30.32, 59.93],
+          [30.32, 59.95],
+          [30.3, 59.95],
+          [30.3, 59.93]
+        ]]
+      },
+      "properties": {
+        "name": "Центральный парк",
+        "type": "парк",
+        "area_ha": 15.5
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[
+          [30.35, 59.94],
+          [30.37, 59.94],
+          [30.37, 59.96],
+          [30.35, 59.96],
+          [30.35, 59.94]
+        ]]
+      },
+      "properties": {
+        "name": "Лесопарк",
+        "type": "лес",
+        "area_ha": 8.2
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[
+          [30.25, 59.92],
+          [30.27, 59.92],
+          [30.27, 59.94],
+          [30.25, 59.94],
+          [30.25, 59.92]
+        ]]
+      },
+      "properties": {
+        "name": "Сквер у площади",
+        "type": "сквер",
+        "area_ha": 2.1
+      }
+    }
+  ]
+}
+
