@@ -16,6 +16,9 @@ L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
 let greenAreasLayer = null;
 let bufferLayer = null;
 
+// Текущий выбранный район
+let selectedDistrict = null;
+
 // Базовый URL API
 const API_BASE = 'http://127.0.0.1:5000';
 
@@ -37,13 +40,63 @@ function showStatus(message, type = 'info') {
 }
 
 /**
+ * Загрузка списка районов для выпадающего списка
+ */
+async function loadDistricts() {
+    try {
+        const response = await fetch(`${API_BASE}/districts`);
+        
+        if (!response.ok) {
+            const error = await response.json();
+            throw new Error(error.error || 'Ошибка при загрузке районов');
+        }
+        
+        const districts = await response.json();
+        const select = document.getElementById('district-select');
+        
+        // Очищаем список (кроме опции "Все районы")
+        select.innerHTML = '<option value="">Все районы</option>';
+        
+        // Заполняем список районов
+        districts.forEach(district => {
+            const option = document.createElement('option');
+            option.value = district.name;
+            option.textContent = district.name;
+            select.appendChild(option);
+        });
+        
+        // Добавляем обработчик изменения выбора
+        select.addEventListener('change', function() {
+            selectedDistrict = this.value || null;
+            // Автоматически перезагружаем зоны при выборе района
+            if (selectedDistrict) {
+                loadGreenAreas();
+            }
+        });
+        
+    } catch (error) {
+        console.error('Ошибка при загрузке районов:', error);
+        showStatus(`Ошибка загрузки районов: ${error.message}`, 'error');
+    }
+}
+
+/**
  * Загрузка зелёных зон с сервера и отображение на карте
  */
 async function loadGreenAreas() {
     try {
-        showStatus('Загрузка зелёных зон...', 'info');
+        const districtParam = selectedDistrict ? `&district=${encodeURIComponent(selectedDistrict)}` : '';
+        const statusMsg = selectedDistrict 
+            ? `Загрузка зелёных зон для района "${selectedDistrict}"...` 
+            : 'Загрузка всех зелёных зон...';
         
-        const response = await fetch(`${API_BASE}/green-areas`);
+        showStatus(statusMsg, 'info');
+        
+        const url = selectedDistrict 
+            ? `${API_BASE}/green-areas?district=${encodeURIComponent(selectedDistrict)}`
+            : `${API_BASE}/green-areas`;
+        
+        const response = await fetch(url);
         
         if (!response.ok) {
             const error = await response.json();
@@ -89,7 +142,10 @@ async function loadGreenAreas() {
             padding: [50, 50]
         });
         
-        showStatus(`Загружено объектов: ${geojson.features.length}`, 'success');
+        const successMsg = selectedDistrict
+            ? `Загружено объектов для района "${selectedDistrict}": ${geojson.features.length}`
+            : `Загружено объектов: ${geojson.features.length}`;
+        showStatus(successMsg, 'success');
         
     } catch (error) {
         console.error('Ошибка при загрузке зелёных зон:', error);
@@ -109,9 +165,18 @@ async function showBuffer() {
             return;
         }
         
-        showStatus(`Построение буфера ${distance} м...`, 'info');
+        // Формируем URL с параметрами
+        let url = `${API_BASE}/buffer?distance=${distance}`;
+        if (selectedDistrict) {
+            url += `&district=${encodeURIComponent(selectedDistrict)}`;
+        }
         
-        const response = await fetch(`${API_BASE}/buffer?distance=${distance}`);
+        const statusMsg = selectedDistrict
+            ? `Построение буфера ${distance} м для района "${selectedDistrict}"...`
+            : `Построение буфера ${distance} м...`;
+        showStatus(statusMsg, 'info');
+        
+        const response = await fetch(url);
         
         if (!response.ok) {
             const error = await response.json();
@@ -173,6 +238,11 @@ function clearMap() {
         bufferLayer = null;
     }
     
+    // Сбрасываем выбор района
+    const select = document.getElementById('district-select');
+    select.value = '';
+    selectedDistrict = null;
+    
     showStatus('Карта очищена', 'info');
     
     // Скрываем статистику
@@ -184,9 +254,18 @@ function clearMap() {
  */
 async function loadStats() {
     try {
-        showStatus('Загрузка статистики...', 'info');
+        // Формируем URL с параметрами
+        let url = `${API_BASE}/stats`;
+        if (selectedDistrict) {
+            url += `?district=${encodeURIComponent(selectedDistrict)}`;
+        }
         
-        const response = await fetch(`${API_BASE}/stats`);
+        const statusMsg = selectedDistrict
+            ? `Загрузка статистики для района "${selectedDistrict}"...`
+            : 'Загрузка статистики...';
+        showStatus(statusMsg, 'info');
+        
+        const response = await fetch(url);
         
         if (!response.ok) {
             const error = await response.json();
@@ -196,30 +275,38 @@ async function loadStats() {
         const stats = await response.json();
         
         // Форматируем числа для отображения
-        function formatNumber(num) {
+        function formatNumber(num, decimals = 2) {
             return new Intl.NumberFormat('ru-RU', {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2
+                minimumFractionDigits: decimals,
+                maximumFractionDigits: decimals
+            }).format(num);
+        }
+        
+        // Форматируем большие числа (м²) с пробелами
+        function formatLargeNumber(num) {
+            return new Intl.NumberFormat('ru-RU', {
+                minimumFractionDigits: 0,
+                maximumFractionDigits: 0
             }).format(num);
         }
         
         // Создаём HTML для статистики
         const statsHTML = `
             <div class="stat-item">
-                <span class="stat-label">Количество объектов:</span>
+                <span class="stat-label">Район:</span>
+                <span class="stat-value">${stats.district_name || 'Все районы'}</span>
+            </div>
+            <div class="stat-item">
+                <span class="stat-label">Количество зелёных зон:</span>
                 <span class="stat-value">${stats.count}</span>
             </div>
             <div class="stat-item">
-                <span class="stat-label">Общая площадь:</span>
-                <span class="stat-value">${formatNumber(stats.total_area_ha)} га</span>
+                <span class="stat-label">Суммарная площадь зелёных зон:</span>
+                <span class="stat-value">${formatNumber(stats.total_area_ha)} га (${formatNumber(stats.total_area_km2)} км²)</span>
             </div>
             <div class="stat-item">
-                <span class="stat-label">Общая площадь:</span>
-                <span class="stat-value">${formatNumber(stats.total_area_km2)} км²</span>
-            </div>
-            <div class="stat-item">
-                <span class="stat-label">Средняя площадь:</span>
-                <span class="stat-value">${formatNumber(stats.average_area_m2)} м²</span>
+                <span class="stat-label">Средняя площадь зоны:</span>
+                <span class="stat-value">${formatNumber(stats.average_area_ha)} га (${formatLargeNumber(stats.average_area_m2)} м²)</span>
             </div>
         `;
         
@@ -238,7 +325,12 @@ async function loadStats() {
 window.addEventListener('load', function() {
     // Небольшая задержка для инициализации карты
     setTimeout(() => {
-        loadGreenAreas();
+        // Сначала загружаем список районов
+        loadDistricts().then(() => {
+            // Затем загружаем зелёные зоны (все, без фильтра)
+            loadGreenAreas();
+        });
     }, 500);
 });
+
 

@@ -125,12 +125,22 @@
             margin-bottom: 15px;
         }
         
-        .input-group input {
+        .input-group input,
+        .input-group select {
             width: 100%;
             padding: 10px;
             border: 1px solid #ddd;
             border-radius: 5px;
             font-size: 14px;
+            background: white;
+        }
+        
+        .input-group select {
+            cursor: pointer;
+        }
+        
+        .input-group select:hover {
+            border-color: #2d8659;
         }
         
         .stats-panel {
@@ -217,6 +227,10 @@
             <div id="status-message"></div>
             
             <div class="control-group">
+                <label>Выбор района</label>
+                <select id="district-select" class="input-group" style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 5px; font-size: 14px; margin-bottom: 10px;">
+                    <option value="">Все районы</option>
+                </select>
                 <button class="btn btn-primary" onclick="loadGreenAreas()">
                     📍 Загрузить зелёные зоны
                 </button>
@@ -259,4 +273,5 @@
     <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
 </html>
+
 

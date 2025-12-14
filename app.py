@@ -28,8 +28,35 @@ CORS(app)  # Разрешаем CORS для работы с фронтендом
 DATA_DIR = 'data'
 GREEN_AREAS_FILE = None  # Будет определён при загрузке данных
 
-# Глобальная переменная для хранения загруженных данных
-green_areas_data = None
+# Глобальные переменные для кэширования данных
+green_areas_data = None  # Все зелёные зоны (кэш)
+districts_data = None  # Все районы (кэш)
+
+
+def load_geojson_file(file_path, filter_func=None):
+    """
+    Загружает GeoJSON файл и возвращает список объектов с геометрией и атрибутами
+    filter_func: опциональная функция для фильтрации объектов
+    """
+    if not os.path.exists(file_path):
+        raise FileNotFoundError(f"Файл {file_path} не найден")
+    
+    features = []
+    
+    with open(file_path, 'r', encoding='utf-8') as f:
+        geojson_data = json.load(f)
+        
+        if 'features' in geojson_data:
+            for feature in geojson_data['features']:
+                # Применяем фильтр, если он задан
+                if filter_func is None or filter_func(feature):
+                    geom = shape(feature['geometry'])
+                    features.append({
+                        'geometry': geom,
+                        'properties': feature.get('properties', {})
+                    })
+    
+    return features
 
 
 def load_geodata(file_path):
@@ -47,18 +74,7 @@ def load_geodata(file_path):
     # Определяем формат файла по расширению
     if file_path.endswith('.geojson') or file_path.endswith('.json'):
         # Чтение GeoJSON
-        with open(file_path, 'r', encoding='utf-8') as f:
-            geojson_data = json.load(f)
-            
-            if 'features' in geojson_data:
-                for feature in geojson_data['features']:
-                    # Проверяем, является ли объект зелёной зоной
-                    if is_green_area(feature):
-                        geom = shape(feature['geometry'])
-                        features.append({
-                            'geometry': geom,
-                            'properties': feature.get('properties', {})
-                        })
+        features = load_geojson_file(file_path, filter_func=is_green_area)
     
     elif file_path.endswith('.shp'):
         # Чтение Shapefile через fiona (требует установки GDAL)
@@ -91,6 +107,71 @@ def load_geodata(file_path):
     
     green_areas_data = features
     return features
+
+
+def load_districts():
+    """
+    Загружает районы Санкт-Петербурга из GeoJSON файла
+    Кэширует данные в глобальной переменной
+    """
+    global districts_data
+    
+    if districts_data is not None:
+        return districts_data
+    
+    districts_file = os.path.join(DATA_DIR, 'districts_spb.geojson')
+    
+    if not os.path.exists(districts_file):
+        raise FileNotFoundError(f"Файл {districts_file} не найден")
+    
+    districts_data = load_geojson_file(districts_file)
+    return districts_data
+
+
+def get_district_by_name_or_id(district_param):
+    """
+    Находит район по имени или ID
+    Возвращает объект района с геометрией и свойствами
+    """
+    districts = load_districts()
+    
+    for district in districts:
+        props = district.get('properties', {})
+        # Проверяем по имени
+        if props.get('name') == district_param:
+            return district
+        # Проверяем по ID (если есть)
+        if str(props.get('@id', '')) == str(district_param):
+            return district
+    
+    return None
+
+
+def filter_green_areas_by_district(green_areas, district):
+    """
+    Фильтрует зелёные зоны по району
+    Использует проверку: district.contains(green_centroid) для точной фильтрации
+    """
+    if district is None:
+        return green_areas
+    
+    district_geom = district['geometry']
+    filtered = []
+    
+    for green_area in green_areas:
+        green_geom = green_area['geometry']
+        
+        # Проверяем, находится ли центр зелёной зоны внутри района
+        # Это более точный способ, чем intersects (не берём зоны, которые едва касаются границы)
+        try:
+            centroid = green_geom.centroid
+            if district_geom.contains(centroid):
+                filtered.append(green_area)
+        except Exception:
+            # Если не удалось проверить, пропускаем
+            continue
+    
+    return filtered
 
 
 def is_green_area(feature):
@@ -179,40 +260,55 @@ def index():
     return render_template('index.html')
 
 
+@app.route('/districts', methods=['GET'])
+def get_districts():
+    """
+    Эндпоинт для получения списка районов для выпадающего списка
+    Возвращает список с id и name каждого района
+    """
+    try:
+        districts = load_districts()
+        
+        districts_list = []
+        for idx, district in enumerate(districts):
+            props = district.get('properties', {})
+            name = props.get('name', f'Район {idx + 1}')
+            district_id = props.get('@id', f'district_{idx}')
+            
+            districts_list.append({
+                'id': district_id,
+                'name': name
+            })
+        
+        return jsonify(districts_list)
+    except Exception as e:
+        return jsonify({
+            'error': f'Ошибка при загрузке районов: {str(e)}'
+        }), 500
+
+
 @app.route('/green-areas', methods=['GET'])
 def get_green_areas():
     """
-    Эндпоинт для получения всех зелёных зон в формате GeoJSON
+    Эндпоинт для получения зелёных зон в формате GeoJSON
+    Параметры:
+    - district: имя или ID района (опционально) - фильтрует зоны по району
     """
+    from flask import request
+    
     global green_areas_data
     
+    # Загружаем все зелёные зоны в кэш, если ещё не загружены
     if green_areas_data is None:
-        # Приоритетный файл с данными для Санкт-Петербурга
         priority_file = os.path.join(DATA_DIR, 'parks_spb.geojson')
         
-        # Пытаемся найти файл с данными
-        data_files = []
-        if os.path.exists(DATA_DIR):
-            for file in os.listdir(DATA_DIR):
-                if file.endswith(('.geojson', '.json', '.shp')):
-                    file_path = os.path.join(DATA_DIR, file)
-                    data_files.append(file_path)
-        
-        if not data_files:
+        if not os.path.exists(priority_file):
             return jsonify({
-                'error': 'Данные не загружены. Загрузите файл с геоданными.'
+                'error': 'Файл с зелёными зонами не найден'
             }), 404
         
-        # Приоритетно загружаем parks_spb.geojson, если он существует
-        file_to_load = None
-        if os.path.exists(priority_file):
-            file_to_load = priority_file
-        else:
-            # Иначе загружаем первый найденный файл
-            file_to_load = data_files[0]
-        
         try:
-            load_geodata(file_to_load)
+            load_geodata(priority_file)
         except Exception as e:
             return jsonify({
                 'error': f'Ошибка при загрузке данных: {str(e)}'
@@ -223,7 +319,23 @@ def get_green_areas():
             'error': 'Зелёные зоны не найдены в данных'
         }), 404
     
-    geojson = convert_to_geojson(green_areas_data)
+    # Получаем параметр района из запроса
+    district_param = request.args.get('district', default=None, type=str)
+    
+    # Если указан район, фильтруем зоны
+    if district_param:
+        district = get_district_by_name_or_id(district_param)
+        if district is None:
+            return jsonify({
+                'error': f'Район "{district_param}" не найден'
+            }), 404
+        
+        filtered_areas = filter_green_areas_by_district(green_areas_data, district)
+        geojson = convert_to_geojson(filtered_areas)
+    else:
+        # Если район не указан, возвращаем все зоны
+        geojson = convert_to_geojson(green_areas_data)
+    
     return jsonify(geojson)
 
 
@@ -233,6 +345,7 @@ def get_buffer():
     Эндпоинт для построения буфера вокруг зелёных зон
     Параметры:
     - distance: расстояние буфера в метрах (по умолчанию 50)
+    - district: имя или ID района (опционально) - фильтрует зоны по району
     """
     from flask import request
     
@@ -243,12 +356,28 @@ def get_buffer():
             'error': 'Данные не загружены'
         }), 404
     
-    # Получаем расстояние буфера из параметров запроса
+    # Получаем параметры из запроса
     distance_m = request.args.get('distance', default=50, type=float)
+    district_param = request.args.get('district', default=None, type=str)
+    
+    # Фильтруем зоны по району, если указан
+    areas_to_process = green_areas_data
+    if district_param:
+        district = get_district_by_name_or_id(district_param)
+        if district is None:
+            return jsonify({
+                'error': f'Район "{district_param}" не найден'
+            }), 404
+        areas_to_process = filter_green_areas_by_district(green_areas_data, district)
+    
+    if not areas_to_process:
+        return jsonify({
+            'error': 'Зелёные зоны не найдены для выбранного района'
+        }), 404
     
     buffered_features = []
     
-    for item in green_areas_data:
+    for item in areas_to_process:
         geom = item['geometry']
         
         # Строим буфер с точным преобразованием координат
@@ -313,8 +442,12 @@ def get_buffer():
 def get_stats():
     """
     Эндпоинт для получения статистики по зелёным зонам
+    Параметры:
+    - district: имя или ID района (опционально) - фильтрует зоны по району
     Возвращает: суммарную площадь, количество объектов
     """
+    from flask import request
+    
     global green_areas_data
     
     if green_areas_data is None:
@@ -322,10 +455,28 @@ def get_stats():
             'error': 'Данные не загружены'
         }), 404
     
-    total_area_m2 = 0
-    count = len(green_areas_data)
+    # Получаем параметр района из запроса
+    district_param = request.args.get('district', default=None, type=str)
     
-    for item in green_areas_data:
+    # Фильтруем зоны по району, если указан
+    areas_to_process = green_areas_data
+    if district_param:
+        district = get_district_by_name_or_id(district_param)
+        if district is None:
+            return jsonify({
+                'error': f'Район "{district_param}" не найден'
+            }), 404
+        areas_to_process = filter_green_areas_by_district(green_areas_data, district)
+    
+    if not areas_to_process:
+        return jsonify({
+            'error': 'Зелёные зоны не найдены для выбранного района'
+        }), 404
+    
+    total_area_m2 = 0
+    count = len(areas_to_process)
+    
+    for item in areas_to_process:
         geom = item['geometry']
         try:
             area = calculate_area_m2(geom)
@@ -337,16 +488,58 @@ def get_stats():
     # Преобразуем площадь в гектары и квадратные километры
     total_area_ha = total_area_m2 / 10000
     total_area_km2 = total_area_m2 / 1000000
+    average_area_m2 = total_area_m2 / count if count > 0 else 0
+    average_area_ha = average_area_m2 / 10000
+    
+    # Определяем название района для отображения
+    district_name = "Все районы"
+    if district_param:
+        district = get_district_by_name_or_id(district_param)
+        if district:
+            district_name = district.get('properties', {}).get('name', district_param)
     
     stats = {
+        'district_name': district_name,
         'count': count,
         'total_area_m2': round(total_area_m2, 2),
         'total_area_ha': round(total_area_ha, 2),
-        'total_area_km2': round(total_area_km2, 4),
-        'average_area_m2': round(total_area_m2 / count if count > 0 else 0, 2)
+        'total_area_km2': round(total_area_km2, 2),
+        'average_area_m2': round(average_area_m2, 2),
+        'average_area_ha': round(average_area_ha, 2)
     }
     
     return jsonify(stats)
+
+
+def initialize_data():
+    """
+    Инициализация и кэширование данных при старте приложения
+    """
+    global green_areas_data, districts_data
+    
+    print("Загрузка данных в кэш...")
+    
+    # Загружаем зелёные зоны
+    parks_file = os.path.join(DATA_DIR, 'parks_spb.geojson')
+    if os.path.exists(parks_file):
+        try:
+            load_geodata(parks_file)
+            print(f"  ✓ Загружено зелёных зон: {len(green_areas_data)}")
+        except Exception as e:
+            print(f"  ⚠ Ошибка при загрузке зелёных зон: {e}")
+    else:
+        print(f"  ⚠ Файл {parks_file} не найден")
+    
+    # Загружаем районы
+    districts_file = os.path.join(DATA_DIR, 'districts_spb.geojson')
+    if os.path.exists(districts_file):
+        try:
+            load_districts()
+            print(f"  ✓ Загружено районов: {len(districts_data)}")
+        except Exception as e:
+            print(f"  ⚠ Ошибка при загрузке районов: {e}")
+    else:
+        print(f"  ⚠ Файл {districts_file} не найден")
 
 
 if __name__ == '__main__':
@@ -359,10 +552,8 @@ if __name__ == '__main__':
     print("=" * 50)
     print(f"\nДанные должны быть размещены в папке: {DATA_DIR}/")
     
-    # Проверяем наличие приоритетного файла
-    priority_file = os.path.join(DATA_DIR, 'parks_spb.geojson')
-    if os.path.exists(priority_file):
-        print(f"  ✓ Найден файл: parks_spb.geojson (будет загружен приоритетно)")
+    # Инициализируем и кэшируем данные при старте
+    initialize_data()
     
     print("\nПоддерживаемые форматы:")
     print("  ✓ GeoJSON (.geojson, .json) - работает всегда")

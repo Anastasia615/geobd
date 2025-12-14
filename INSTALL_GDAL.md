@@ -57,3 +57,4 @@ python -c "import gdal; print('GDAL установлен успешно')"
 python -c "import fiona; print('Fiona установлена успешно')"
 ```
 
+
