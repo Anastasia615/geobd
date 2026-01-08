@@ -20,7 +20,7 @@ let bufferLayer = null;
 let selectedDistrict = null;
 
 // Базовый URL API
-const API_BASE = 'http://127.0.0.1:5000';
+const API_BASE = window.location.origin;
 
 /**
  * Отображение сообщения о статусе
@@ -37,6 +37,23 @@ function showStatus(message, type = 'info') {
             statusDiv.style.display = 'none';
         }, 5000);
     }
+}
+
+/**
+ * Форматирование чисел
+ */
+function formatNumber(num, decimals = 2) {
+    return new Intl.NumberFormat('ru-RU', {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals
+    }).format(num);
+}
+
+function formatLargeNumber(num) {
+    return new Intl.NumberFormat('ru-RU', {
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 0
+    }).format(num);
 }
 
 /**
@@ -247,6 +264,7 @@ function clearMap() {
     
     // Скрываем статистику
     document.getElementById('stats-panel').style.display = 'none';
+    document.getElementById('districts-ratio-panel').style.display = 'none';
 }
 
 /**
@@ -273,22 +291,6 @@ async function loadStats() {
         }
         
         const stats = await response.json();
-        
-        // Форматируем числа для отображения
-        function formatNumber(num, decimals = 2) {
-            return new Intl.NumberFormat('ru-RU', {
-                minimumFractionDigits: decimals,
-                maximumFractionDigits: decimals
-            }).format(num);
-        }
-        
-        // Форматируем большие числа (м²) с пробелами
-        function formatLargeNumber(num) {
-            return new Intl.NumberFormat('ru-RU', {
-                minimumFractionDigits: 0,
-                maximumFractionDigits: 0
-            }).format(num);
-        }
         
         // Создаём HTML для статистики
         const statsHTML = `
@@ -321,6 +323,86 @@ async function loadStats() {
     }
 }
 
+/**
+ * Загрузка соотношения зелёных зон по районам
+ */
+async function loadDistrictRatios() {
+    try {
+        showStatus('Загрузка соотношения по районам...', 'info');
+        
+        const response = await fetch(`${API_BASE}/districts-green-ratio`);
+        
+        if (!response.ok) {
+            const error = await response.json();
+            throw new Error(error.error || 'Ошибка при загрузке соотношения');
+        }
+        
+        const data = await response.json();
+        const districts = data.districts || [];
+        const greenest = data.greenest_district;
+        const sourceLabel = data.source === 'postgis' ? 'PostGIS' : 'GeoJSON';
+        
+        let highlightHTML = `
+            <div class="highlight-card">
+                <div class="highlight-title">Самый зелёный район</div>
+                <div class="highlight-value">Нет данных</div>
+            </div>
+        `;
+        
+        if (greenest) {
+            highlightHTML = `
+                <div class="highlight-card">
+                    <div class="highlight-title">Самый зелёный район</div>
+                    <div class="highlight-value">${greenest.district_name || 'Без названия'}</div>
+                    <div class="highlight-sub">Доля зелёных зон: ${formatNumber(greenest.green_ratio_percent)}%</div>
+                    <div class="highlight-sub">Площадь зелёных зон: ${formatNumber(greenest.green_area_ha)} га</div>
+                </div>
+            `;
+        }
+        
+        let tableHTML = `
+            <div class="ratio-table">
+                <div class="ratio-row ratio-header">
+                    <span>Район</span>
+                    <span>Доля, %</span>
+                    <span>Площадь, га</span>
+                </div>
+                <div class="ratio-body">
+        `;
+        
+        if (districts.length === 0) {
+            tableHTML += `
+                <div class="ratio-empty">Нет данных по районам</div>
+            `;
+        } else {
+            districts.forEach(item => {
+                const districtName = item.district_name || 'Без названия';
+                tableHTML += `
+                    <div class="ratio-row">
+                        <span>${districtName}</span>
+                        <span>${formatNumber(item.green_ratio_percent)}</span>
+                        <span>${formatNumber(item.green_area_ha)}</span>
+                    </div>
+                `;
+            });
+        }
+        
+        tableHTML += `
+                </div>
+            </div>
+            <div class="meta-note">Источник данных: ${sourceLabel}</div>
+        `;
+        
+        document.getElementById('districts-ratio-content').innerHTML = highlightHTML + tableHTML;
+        document.getElementById('districts-ratio-panel').style.display = 'block';
+        
+        showStatus('Соотношение по районам загружено', 'success');
+    } catch (error) {
+        console.error('Ошибка при загрузке соотношения:', error);
+        showStatus(`Ошибка: ${error.message}`, 'error');
+    }
+}
+
 // Автоматическая загрузка данных при загрузке страницы
 window.addEventListener('load', function() {
     // Небольшая задержка для инициализации карты
@@ -332,5 +414,3 @@ window.addEventListener('load', function() {
         });
     }, 500);
 });
-
-

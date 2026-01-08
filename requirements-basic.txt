@@ -4,9 +4,12 @@ Flask==3.0.0
 flask-cors==4.0.0
 shapely==2.0.2
 pyproj==3.6.1
+numpy==1.26.4
+
+# Для работы с PostGIS дополнительно установите:
+# psycopg2-binary==2.9.9
 
 # Для работы с Shapefile дополнительно установите:
 # fiona==1.9.5
 # gdal==3.7.3
 # (см. INSTALL_GDAL.md)
-

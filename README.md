@@ -11,8 +11,11 @@
 - **Выбор района** для фильтрации зелёных зон по административным районам
 - Построение буферов вокруг зелёных зон (с фильтрацией по району)
 - Расчёт статистики: площадь, количество объектов (с фильтрацией по району)
+- Соотношение зелёных зон по районам (доля от площади района)
+- Определение самого зелёного района по доле зелёных зон
 - Кэширование данных при старте для быстрой работы
 - REST API для работы с геоданными
+- Опциональная работа с PostGIS (GeoБД) для расчёта статистики
 
 ## Технологический стек
 
@@ -62,11 +65,17 @@ pip install -r requirements.txt
 python app.py
 ```
 
-Приложение будет доступно по адресу: `http://127.0.0.1:5000`
+Приложение будет доступно по адресу: `http://127.0.0.1:<PORT>`
+По умолчанию выбирается первый свободный порт в диапазоне 5001–5010.
+
+Для явного задания порта:
+```bash
+PORT=5050 python app.py
+```
 
 ## Использование
 
-1. Откройте браузер и перейдите на `http://127.0.0.1:5000`
+1. Откройте браузер и перейдите на `http://127.0.0.1:<PORT>`
 2. **Выберите район** из выпадающего списка (или оставьте "Все районы" для просмотра всех данных)
 3. Нажмите кнопку **"Загрузить зелёные зоны"** для отображения данных на карте
    - Если выбран район, отобразятся только зоны внутри этого района
@@ -151,6 +160,53 @@ python app.py
 }
 ```
 
+### `GET /districts-green-ratio`
+Возвращает соотношение зелёных зон по всем районам и статистику самого зелёного района.
+
+**Ответ:**
+```json
+{
+  "source": "geojson",
+  "total_green_area_m2": 1234567.89,
+  "total_green_area_ha": 123.46,
+  "total_green_area_km2": 1.23,
+  "districts": [
+    {
+      "district_name": "Центральный район",
+      "district_id": "relation/391133",
+      "green_count": 101,
+      "green_area_m2": 9431200.0,
+      "green_area_ha": 943.12,
+      "green_area_km2": 9.43,
+      "district_area_m2": 23100000.0,
+      "district_area_ha": 2310.0,
+      "district_area_km2": 23.1,
+      "green_ratio_percent": 40.82,
+      "share_of_total_green_percent": 12.4
+    }
+  ],
+  "greenest_district": {
+    "district_name": "Центральный район",
+    "green_ratio_percent": 40.82,
+    "green_area_ha": 943.12
+  }
+}
+```
+
+### PostGIS API (DB запросы)
+Ниже набор эндпоинтов, которые выполняют SQL-запросы в PostGIS (нужен `POSTGIS_DSN`):
+
+- `GET /db/districts?limit=50` — районы и их площади
+- `GET /db/green-areas?limit=50&name=парк` — зелёные зоны и площади (фильтр по имени)
+- `GET /db/districts/green-summary?district=<name>` — статистика по району
+- `GET /db/districts/green-ratio` — соотношение зелёных зон по районам
+- `GET /db/districts/greenest` — самый зелёный район по доле
+- `GET /db/districts/top?by=ratio&limit=5` — топ районов (ratio или area)
+- `GET /db/green-areas/nearest?lat=59.93&lon=30.33` — ближайшая зона к точке
+- `GET /db/green-areas/bbox?min_lon=30.2&min_lat=59.8&max_lon=30.5&max_lat=59.99` — зоны в bbox
+- `GET /db/green-areas/buffer-area?distance=50` — суммарная площадь буферов
+- `GET /db/districts/green-intersection?district=<name>` — пересечение зелёных зон с районом
+
 ## Структура проекта
 
 ```
@@ -181,9 +237,49 @@ GreenAreasAnalysis/
 
 ## Примечания
 
-- В финальной версии будет добавлена поддержка PostgreSQL/PostGIS
-- Пространственные вычисления выполняются через Shapely (без использования БД)
-- Для финальной версии фильтрация, буфер и статистика будут перенесены в SQL-запросы PostGIS (ST_Intersects, ST_Buffer, ST_Area и т.д.)
+- Пространственные вычисления по умолчанию выполняются через Shapely (без использования БД)
+- При наличии PostGIS можно включить расчёты через GeoБД (см. ниже)
+
+## Работа с GeoБД (PostGIS)
+
+Для экзамена можно использовать PostGIS как источник статистики по районам.
+
+### 1) Установка зависимости
+```bash
+pip install psycopg2-binary
+```
+
+### 2) Настройка переменных окружения
+Приложение автоматически переключится на PostGIS для расчёта соотношений по районам, если задан `POSTGIS_DSN` (или `DATABASE_URL`).
+
+Пример:
+```bash
+export POSTGIS_DSN="postgresql://user:password@localhost:5432/green_db"
+export POSTGIS_GREEN_TABLE="green_areas"
+export POSTGIS_DISTRICT_TABLE="districts"
+export POSTGIS_GREEN_GEOM="geom"
+export POSTGIS_DISTRICT_GEOM="geom"
+export POSTGIS_DISTRICT_NAME="name"
+export POSTGIS_GREEN_NAME="name"
+```
+
+### 3) Создание схемы (опционально)
+```bash
+psql "$POSTGIS_DSN" -f sql/postgis_setup.sql
+```
+
+### 4) Загрузка данных в PostGIS (пример)
+```bash
+ogr2ogr -f "PostgreSQL" PG:"dbname=green_db user=user password=pass" data/parks_spb.geojson -nln green_areas
+ogr2ogr -f "PostgreSQL" PG:"dbname=green_db user=user password=pass" data/districts_spb.geojson -nln districts
+```
+
+### 5) SQL-запросы для экзамена
+Готовые SQL-запросы лежат в:
+- `sql/postgis_setup.sql` — схема и индексы
+- `sql/postgis_queries.sql` — 10 примеров запросов
+
+После этого эндпоинт `GET /districts-green-ratio` начнёт использовать PostGIS (source: `postgis`).
 
 ## Примеры использования
 
@@ -196,4 +292,3 @@ GreenAreasAnalysis/
 1. Выберите район из списка (например, "Центральный район")
 2. Зоны автоматически отфильтруются
 3. Постройте буфер или получите статистику только для этого района
-
