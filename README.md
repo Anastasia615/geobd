@@ -17,6 +17,56 @@
 - REST API для работы с геоданными
 - Опциональная работа с PostGIS (GeoБД) для расчёта статистики
 
+## Быстрый старт (GeoJSON)
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-basic.txt
+python app.py
+```
+
+Откройте URL, который напечатает сервер (порт выбирается автоматически).
+
+## Быстрый старт (PostGIS + Docker)
+
+Ниже пример запуска PostGIS в Docker и загрузки GeoJSON:
+
+```bash
+# 1) Запуск PostGIS
+docker run --name geoopr-postgis \
+  -e POSTGRES_PASSWORD=green_pass \
+  -e POSTGRES_USER=green_user \
+  -e POSTGRES_DB=green_db \
+  -p 5433:5432 -d postgis/postgis:16-3.4
+# Если на Apple Silicon, добавьте: --platform linux/amd64
+
+# 2) Создание схемы
+psql "postgresql://green_user:green_pass@localhost:5433/green_db" -f sql/postgis_setup.sql
+# или без локального psql:
+docker exec -i geoopr-postgis psql -U green_user -d green_db < sql/postgis_setup.sql
+
+# 3) Загрузка данных (через контейнер GDAL)
+docker run --rm -v "$(pwd)":/data ghcr.io/osgeo/gdal:alpine-small-latest \
+  ogr2ogr -f "PostgreSQL" \
+  "PG:host=host.docker.internal port=5433 dbname=green_db user=green_user password=green_pass" \
+  /data/data/parks_spb.geojson -nln green_areas -nlt PROMOTE_TO_MULTI -lco GEOMETRY_NAME=geom -overwrite
+
+docker run --rm -v "$(pwd)":/data ghcr.io/osgeo/gdal:alpine-small-latest \
+  ogr2ogr -f "PostgreSQL" \
+  "PG:host=host.docker.internal port=5433 dbname=green_db user=green_user password=green_pass" \
+  /data/data/districts_spb.geojson -nln districts -nlt PROMOTE_TO_MULTI -lco GEOMETRY_NAME=geom -overwrite
+
+# 4) Запуск приложения
+export POSTGIS_DSN="postgresql://green_user:green_pass@localhost:5433/green_db"
+python app.py
+```
+
+## Режимы работы
+
+- **GeoJSON (по умолчанию)**: все расчёты выполняются в памяти через Shapely.
+- **PostGIS**: если задан `POSTGIS_DSN`, часть статистики считается в БД.
+
 ## Технологический стек
 
 - **Backend**: Python, Flask
@@ -25,6 +75,12 @@
 - **Форматы данных**: GeoJSON (обязательно), Shapefile (опционально, требует GDAL)
 
 ## Установка и запуск
+
+### 0. Виртуальное окружение (рекомендуется)
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+```
 
 ### 1. Установка зависимостей
 
@@ -73,6 +129,17 @@ python app.py
 PORT=5050 python app.py
 ```
 
+## Переменные окружения
+
+- `PORT` — порт сервера (если не задан, выбирается автоматически)
+- `POSTGIS_DSN` / `DATABASE_URL` — строка подключения к PostGIS
+- `POSTGIS_GREEN_TABLE` — таблица зелёных зон (по умолчанию `green_areas`)
+- `POSTGIS_DISTRICT_TABLE` — таблица районов (по умолчанию `districts`)
+- `POSTGIS_GREEN_GEOM` — колонка геометрии зелёных зон (по умолчанию `geom`)
+- `POSTGIS_DISTRICT_GEOM` — колонка геометрии районов (по умолчанию `geom`)
+- `POSTGIS_DISTRICT_NAME` — колонка названия района (по умолчанию `name`)
+- `POSTGIS_GREEN_NAME` — колонка названия зелёной зоны (по умолчанию `name`)
+
 ## Использование
 
 1. Откройте браузер и перейдите на `http://127.0.0.1:<PORT>`
@@ -87,6 +154,24 @@ PORT=5050 python app.py
    - Количества зелёных зон
    - Суммарной площади (в га и км²)
    - Средней площади зоны (в га и м²)
+
+## Примеры запросов (curl)
+
+```bash
+curl "http://127.0.0.1:<PORT>/districts"
+curl "http://127.0.0.1:<PORT>/green-areas"
+curl "http://127.0.0.1:<PORT>/green-areas?district=Центральный%20район"
+curl "http://127.0.0.1:<PORT>/buffer?distance=100"
+curl "http://127.0.0.1:<PORT>/stats"
+curl "http://127.0.0.1:<PORT>/districts-green-ratio"
+```
+
+PostGIS эндпоинты:
+```bash
+curl "http://127.0.0.1:<PORT>/db/districts?limit=10"
+curl "http://127.0.0.1:<PORT>/db/districts/greenest"
+curl "http://127.0.0.1:<PORT>/db/green-areas/nearest?lat=59.93&lon=30.33"
+```
 
 ## API Эндпоинты
 
@@ -219,6 +304,9 @@ GreenAreasAnalysis/
 │   └── index.html         # Главная страница с картой
 ├── static/                # Статические файлы (CSS, JS)
 │   └── app.js             # JavaScript для работы с картой
+├── sql/                   # SQL для PostGIS
+│   ├── postgis_setup.sql  # Схема и индексы
+│   └── postgis_queries.sql # 10 SQL-запросов
 ├── requirements.txt       # Зависимости Python (с опциональным GDAL)
 ├── requirements-basic.txt # Базовые зависимости (без GDAL)
 ├── INSTALL_GDAL.md        # Инструкции по установке GDAL
@@ -234,6 +322,12 @@ GreenAreasAnalysis/
 - **Вычисление площади**: Расчёт площади в квадратных метрах через проекцию EPSG:3857 (Web Mercator)
 - **Построение буфера**: Точное построение буфера в метрах через UTM проекцию с последующим преобразованием обратно в WGS84
 - **Автоматическое определение зелёных зон**: По ключевым словам в атрибутах (парк, лес, газон и т.д.)
+
+## Формулы и метрики
+
+- Площадь района: `ST_Area(ST_Transform(geom, 3857))`
+- Доля зелёных зон в районе: `green_area / district_area * 100`
+- Самый зелёный район: максимум по доле (при равенстве — по площади зелени)
 
 ## Примечания
 
@@ -280,6 +374,20 @@ ogr2ogr -f "PostgreSQL" PG:"dbname=green_db user=user password=pass" data/distri
 - `sql/postgis_queries.sql` — 10 примеров запросов
 
 После этого эндпоинт `GET /districts-green-ratio` начнёт использовать PostGIS (source: `postgis`).
+
+Для запуска SQL-запросов:
+```bash
+psql "$POSTGIS_DSN" -f sql/postgis_queries.sql
+# или через контейнер:
+docker exec -i geoopr-postgis psql -U green_user -d green_db < sql/postgis_queries.sql
+```
+
+## Устранение проблем
+
+- **Port already in use**: задайте `PORT=5050` или другой свободный порт.
+- **Нет Flask/Shapely**: активируйте venv и установите зависимости.
+- **Shapely + NumPy 2.x**: зафиксируйте `numpy==1.26.4` (уже в requirements).
+- **PostGIS не подключается**: проверьте `POSTGIS_DSN`, порт и запущенный контейнер.
 
 ## Примеры использования
 
